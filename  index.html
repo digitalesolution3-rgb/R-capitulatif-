@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Caisse Pro">
+<meta name="theme-color" content="#0A0E12">
+<title>Caisse SaaS Pro - Historique Annuel</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.7.1/firebase-app-compat.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.7.1/firebase-firestore-compat.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.7.1/firebase-auth-compat.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@600;800&display=swap" rel="stylesheet">
+
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'DM Mono',monospace;background:#0F1117;color:#EDF0F7;height:100dvh;overflow:hidden}
+#root{height:100%;display:flex;flex-direction:column}
+button{cursor:pointer;border:none;transition:all 0.2s}
+button:active{transform:scale(0.95)}
+input, select{font-family:inherit}
+.pos-header{background:#13172A;padding:10px;border-bottom:1px solid #2A3050;display:flex;justify-content:space-between;align-items:center}
+.tab-btn{padding:8px 16px;border-radius:12px;background:#1A1F2E;color:#8A93B2;font-size:12px;font-weight:600;white-space:nowrap}
+.tab-btn.active{background:#FFCC00;color:#0F1117}
+.card{background:#1A1F2E;border-radius:16px;padding:14px;margin-bottom:12px;border:1px solid #2A3050}
+.marquee{animation:marquee 20s linear infinite;white-space:nowrap;display:inline-block}
+@keyframes marquee{0%{transform:translateX(100%)}100%{transform:translateX(-100%)}}
+::-webkit-scrollbar{width:4px}
+::-webkit-scrollbar-thumb{background:#2A3050;border-radius:4px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useMemo } = React;
+
+// --- CONFIG FIREBASE ---
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyALuXs5scz3O1uzC7PJ6Z-RY608ilFBMrg",
+  authDomain: "posv5-78b92.firebaseapp.com",
+  projectId: "posv5-78b92",
+  storageBucket: "posv5-78b92.firebasestorage.app",
+  messagingSenderId: "508434695902",
+  appId: "1:508434695902:web:441ce5a38e1bc09e06244f"
+};
+
+if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+const db = firebase.firestore();
+
+// --- UTILS ---
+const fmtPrice = (n) => Math.round(n || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " F";
+const downloadCSV = (rows, filename) => {
+  const csv = "\uFEFF" + rows.map(r => r.map(c => `"${String(c||"").replace(/"/g,'""')}"`).join(";")).join("\n");
+  const blob = new Blob([csv], {type:"text/csv;charset=utf-8;"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+};
+
+// --- COMPOSANT PRINCIPAL ---
+function App() {
+  const [session, setSession] = useState(null);
+  const [authForm, setAuthForm] = useState({ name: "", pass: "" });
+
+  const handleLogin = async () => {
+    try {
+      const q = await db.collection("shops").where("shopName", "==", authForm.name.trim()).get();
+      if(q.empty) return alert("Boutique introuvable");
+      const d = q.docs[0].data();
+      if(btoa(authForm.pass) === d.password) setSession({ id: q.docs[0].id, ...d });
+      else alert("Mot de passe incorrect");
+    } catch(e) { alert(e.message); }
+  };
+
+  if (!session) return (
+    <div style={{display:"flex", alignItems:"center", justifyContent:"center", height:"100dvh", padding:20}}>
+      <div className="card" style={{width:"100%", maxWidth:360, textAlign:"center"}}>
+        <h2 style={{color:"#FFCC00", marginBottom:20}}>Caisse Pro Admin</h2>
+        <input placeholder="Nom boutique" onChange={e=>setAuthForm({...authForm, name:e.target.value})} style={{width:"100%", padding:14, borderRadius:12, background:"#0F1117", border:"1px solid #2A3050", color:"#fff", marginBottom:10}} />
+        <input type="password" placeholder="Mot de passe" onChange={e=>setAuthForm({...authForm, pass:e.target.value})} style={{width:"100%", padding:14, borderRadius:12, background:"#0F1117", border:"1px solid #2A3050", color:"#fff", marginBottom:20}} />
+        <button onClick={handleLogin} style={{width:"100%", padding:16, borderRadius:12, background:"#FFCC00", color:"#0F1117", fontWeight:800}}>SE CONNECTER</button>
+      </div>
+    </div>
+  );
+
+  return <AdminSystem session={session} logout={() => setSession(null)} />;
+}
+
+function AdminSystem({ session, logout }) {
+  const [tab, setTab] = useState("stats");
+  const [products, setProducts] = useState([]);
+  const [sales, setSales] = useState([]);
+  const [depenses, setDepenses] = useState([]);
+  const [expandedWeek, setExpandedWeek] = useState(0);
+
+  useEffect(() => {
+    const u1 = db.collection("shops").doc(session.id).collection("products").onSnapshot(s => setProducts(s.docs.map(d=>({id:d.id, ...d.data()}))));
+    const u2 = db.collection("shops").doc(session.id).collection("sales").onSnapshot(s => setSales(s.docs.map(d=>({id:d.id, ...d.data()}))));
+    const u3 = db.collection("shops").doc(session.id).collection("depenses").onSnapshot(s => setDepenses(s.docs.map(d=>({id:d.id, ...d.data()}))));
+    return () => { u1(); u2(); u3(); };
+  }, []);
+
+  // --- LOGIQUE CALCUL 52 SEMAINES ---
+  const archivesAnnuelles = useMemo(() => {
+    const weeks = [];
+    const now = new Date();
+    
+    for (let i = 0; i < 52; i++) {
+      const d = new Date(now);
+      const day = d.getDay();
+      const diffToMon = (day === 0 ? -6 : 1 - day) - (i * 7);
+      const lundi = new Date(d.setDate(d.getDate() + diffToMon));
+      lundi.setHours(0,0,0,0);
+      
+      const dates = Array.from({length:7}, (_, idx) => {
+        const dayDate = new Date(lundi);
+        dayDate.setDate(lundi.getDate() + idx);
+        return dayDate.toISOString().slice(0,10);
+      });
+
+      const joursData = dates.map(date => {
+        const vtes = sales.filter(s => s.date === date && !s.cancelled);
+        const ca = vtes.reduce((a,s) => a+(s.total||0), 0);
+        const marge = vtes.reduce((tot,sale) => tot+(sale.items||[]).reduce((sub,it) => {
+          const p = products.find(prod=>prod.id===it.productId);
+          return sub + (p && p.prixAchat ? (it.amount - p.prixAchat) * (it.qty||1) : 0);
+        },0),0);
+        const dep = depenses.filter(dp => dp.date === date).reduce((a,b) => a+(b.montant||0), 0);
+        return { date, ca, marge, dep, net: marge - dep };
+      });
+
+      const total = joursData.reduce((acc, r) => ({
+        ca: acc.ca + r.ca, marge: acc.marge + r.marge, dep: acc.dep + r.dep, net: acc.net + r.net
+      }), {ca:0, marge:0, dep:0, net:0});
+
+      const monthLabel = lundi.toLocaleString('fr-FR', { month: 'long', year: 'numeric' });
+
+      weeks.push({ id: i, label: `Semaine du ${lundi.toLocaleDateString()}`, month: monthLabel, dates, total, joursData });
+    }
+    return weeks;
+  }, [sales, products, depenses]);
+
+  const exportExcel = (w) => {
+    const rows = [
+      [`RAPPORT HEBDOMADAIRE - ${session.shopName.toUpperCase()}`],
+      [`Periode: du ${w.dates[0]} au ${w.dates[6]}`],
+      [],
+      ["Jour", "Date", "Chiffre d'Affaires", "Marge Brute", "Depenses", "Benefice Net"]
+    ];
+    w.joursData.forEach((j, idx) => {
+      const nom = ["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"][idx];
+      rows.push([nom, j.date, j.ca, j.marge, j.dep, j.net]);
+    });
+    rows.push([], ["TOTAL", "", w.total.ca, w.total.marge, w.total.dep, w.total.net]);
+    downloadCSV(rows, `Rapport_${session.shopName}_Semaine_${w.dates[0]}.csv`);
+  };
+
+  return (
+    <div style={{display:"flex", flexDirection:"column", height:"100%"}}>
+      <div className="pos-header">
+        <div>
+          <div style={{fontSize:10, color:"#8A93B2"}}>Boutique: {session.shopName}</div>
+          <div style={{fontSize:16, fontWeight:800, color:"#FFCC00"}}>ADMINISTRATION</div>
+        </div>
+        <button onClick={logout} style={{background:"#F87171", color:"#fff", padding:"6px 12px", borderRadius:8, fontSize:10}}>QUITTER</button>
+      </div>
+
+      <div style={{display:"flex", gap:8, padding:12, overflowX:"auto", flexShrink:0}}>
+        <button onClick={()=>setTab("stats")} className={`tab-btn ${tab==="stats"?"active":""}`}>📊 STATS</button>
+        <button onClick={()=>setTab("config")} className={`tab-btn ${tab==="config"?"active":""}`}>⚙️ PARAMÈTRES</button>
+      </div>
+
+      <div style={{flex:1, overflowY:"auto", padding:12}}>
+        {tab === "stats" && (
+          <>
+            <h3 style={{marginBottom:12, fontSize:14, color:"#FFCC00"}}>📈 Historique Récent</h3>
+            {archivesAnnuelles.slice(0, 5).map((w, idx) => (
+              <div key={idx} className="card" style={{borderColor: idx===0?"#FFCC00":"#2A3050"}}>
+                <div onClick={()=>setExpandedWeek(expandedWeek===idx?null:idx)} style={{display:"flex", justifyContent:"space-between", alignItems:"center", cursor:"pointer"}}>
+                  <div>
+                    <div style={{fontSize:12, fontWeight:800, color:idx===0?"#FFCC00":"#fff"}}>{idx===0?"CETTE SEMAINE":idx===1?"SEMAINE PASSÉE":w.label}</div>
+                    <div style={{fontSize:9, color:"#8A93B2"}}>CA: {fmtPrice(w.total.ca)}</div>
+                  </div>
+                  <div style={{textAlign:"right"}}>
+                    <div style={{fontSize:14, fontWeight:800, color:"#34D399"}}>{fmtPrice(w.total.net)}</div>
+                    <div style={{fontSize:9, color:"#8A93B2"}}>{expandedWeek===idx?"▲":"▼ Détails"}</div>
+                  </div>
+                </div>
+                {expandedWeek === idx && (
+                  <div style={{marginTop:12, paddingTop:10, borderTop:"1px solid #2A3050"}}>
+                    <div style={{display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:8, textAlign:"center", marginBottom:12}}>
+                      <div style={{background:"#0F1117", padding:8, borderRadius:8}}><div style={{fontSize:8, color:"#8A93B2"}}>Marge</div><div style={{fontSize:10}}>{fmtPrice(w.total.marge)}</div></div>
+                      <div style={{background:"#0F1117", padding:8, borderRadius:8}}><div style={{fontSize:8, color:"#8A93B2"}}>Dépenses</div><div style={{fontSize:10, color:"#F87171"}}>{fmtPrice(w.total.dep)}</div></div>
+                      <div style={{background:"#0F1117", padding:8, borderRadius:8}}><div style={{fontSize:8, color:"#8A93B2"}}>Net</div><div style={{fontSize:10, color:"#34D399"}}>{fmtPrice(w.total.net)}</div></div>
+                    </div>
+                    <div style={{display:"flex", gap:6}}>
+                      <button onClick={()=>exportExcel(w)} style={{flex:1, padding:10, borderRadius:8, background:"#60A5FA", color:"#fff", fontSize:10, fontWeight:700}}>📥 EXCEL</button>
+                      <button onClick={()=>window.open(`https://wa.me/?text=${encodeURIComponent(`Rapport ${session.shopName}: CA ${fmtPrice(w.total.ca)}, Net ${fmtPrice(w.total.net)}`)}`)} style={{flex:1, padding:10, borderRadius:8, background:"#34D399", color:"#fff", fontSize:10, fontWeight:700}}>📱 WHATSAPP</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </>
+        )}
+
+        {tab === "config" && (
+          <>
+            <div className="card" style={{borderLeft:"4px solid #FFCC00"}}>
+              <h3 style={{marginBottom:4}}>📊 Rapports Annuels</h3>
+              <p style={{fontSize:11, color:"#8A93B2"}}>Retrouvez les rapports Excel des 52 dernières semaines classés par mois.</p>
+            </div>
+            
+            {/* Groupement par mois pour une navigation claire */}
+            {Object.entries(archivesAnnuelles.reduce((acc, w) => {
+                if(!acc[w.month]) acc[w.month] = [];
+                acc[w.month].push(w);
+                return acc;
+            }, {})).map(([month, weeks]) => (
+              <div key={month} style={{marginBottom:20}}>
+                <div style={{fontSize:12, fontWeight:800, color:"#FFCC00", marginBottom:10, textTransform:"uppercase", paddingLeft:4}}>{month}</div>
+                {weeks.map(w => (
+                  <div key={w.id} className="card" style={{display:"flex", justifyContent:"space-between", alignItems:"center", padding:12}}>
+                    <div style={{flex:1}}>
+                      <div style={{fontSize:11, fontWeight:700}}>{w.label}</div>
+                      <div style={{fontSize:9, color:"#8A93B2"}}>CA: {fmtPrice(w.total.ca)} | Net: {fmtPrice(w.total.net)}</div>
+                    </div>
+                    <button onClick={()=>exportExcel(w)} style={{background:"#2A3050", color:"#FFCC00", padding:10, borderRadius:10, fontSize:16}}>📥</button>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
